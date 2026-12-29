@@ -2,3 +2,9 @@ torch
 numpy
 # 1.0 removed tokenizer training, which we need
 tokenizers>=0.20,<1
+huggingface_hub
+requests
+pose-format
+sacrebleu
+rouge-score
+jiwer

@@ -5,7 +5,7 @@ The old model used 9,443 of them.
 
 **Target:** the iSign paper's pose models without T5 score 0.36 and 0.77 BLEU-4. Its best pose model (T5-base) scores 1.47.
 
-Values marked * are starting points to tune.
+Ticked means the code is written and passes the tests on made-up data. Values marked * are starting points to tune.
 
 ## A. Setup and repo
 - [x] 1. Work on `fix/training-and-eval`; `main` stays unchanged
@@ -18,31 +18,31 @@ Values marked * are starting points to tune.
 - [ ] 8. Accept the iSign terms, save `HF_TOKEN` in Kaggle Secrets, turn on Internet
 
 ## B. Data conversion (once, Kaggle CPU)
-- [ ] 9. Inspect one pose file: point count, order, missing values
-- [ ] 10. Stream poses from Hugging Face without storing the 170 GB
-- [ ] 11. Keep the 75 body and hand points, drop the 468 face points
-- [ ] 12. Record which hands were not detected
-- [ ] 13. Skip and log corrupt files, empty labels, clips with almost no detected hands
-- [ ] 14. Save compact, unpadded chunks
-- [ ] 15. Resume where it stopped if a session ends
-- [ ] 16. Store as a private Kaggle dataset, split into several if over 20 GB
+- [ ] 9. Inspect real pose files: `notebooks/1_convert.ipynb`, step 2 (code ready, needs Kaggle)
+- [x] 10. Stream poses from Hugging Face without storing the 170 GB
+- [x] 11. Keep the 75 body and hand points, drop the 468 face points
+- [x] 12. Record which hands were not detected
+- [x] 13. Skip and log corrupt files, empty labels, clips with almost no detected hands
+- [x] 14. Save compact, unpadded chunks
+- [x] 15. Resume where it stopped if a session ends
+- [x] 16. Store as a private Kaggle dataset, split into several if over 20 GB
 - [ ] 17. Convert about 10,000 clips first, the rest after the trial passes
 
 ## C. Split and text
-- [ ] 18. Use only `iSign_v1.1.csv`
-- [ ] 19. Split by video 80/10/10 and save the split permanently
+- [x] 18. Use only `iSign_v1.1.csv`
+- [x] 19. Split by video 80/10/10 and save the split permanently
 - [x] 20. Clean the text and limit sentence length
-- [ ] 21. Train our own tokenizer (8,000 word pieces*) on training text only (code ready, needs the split)
-- [ ] 22. Mark test sentences that also appear in training
+- [x] 21. Train our own tokenizer (8,000 word pieces*) on training text only
+- [x] 22. Mark test sentences that also appear in training
 - [x] 23. Do not reuse the old `vocab.pkl` or `stats.json`
 
 ## D. Loading clips
 - [x] 24. Center and scale by the shoulders
 - [x] 25. Movement between frames (switch: `use_velocity`)
 - [x] 26. Cap clips at 512 frames*
-- [ ] 27. Batch similar lengths, pad only within each batch
-- [ ] 28. Shuffle chunks and clips every epoch
-- [ ] 29. Augment training clips only: shifts, scaling, speed, dropped frames
+- [x] 27. Batch similar lengths, pad only within each batch
+- [x] 28. Shuffle chunks and clips every epoch
+- [x] 29. Augment training clips only: shifts, scaling, speed, dropped frames
 
 ## E. Model
 - [x] 30. Attention written by hand
@@ -53,15 +53,15 @@ Values marked * are starting points to tune.
 - [x] 35. Shared input and output word weights
 
 ## F. Training
-- [ ] 36. Learning rate warmup, then decay
-- [ ] 37. Gradient clipping
-- [ ] 38. Label smoothing and weight decay
-- [ ] 39. Mixed precision
-- [ ] 40. Fixed seed, settings saved for each run
-- [ ] 41. Validate every epoch, with early stopping
-- [ ] 42. Save `best.pt` and a fully resumable `last.pt`
-- [ ] 43. Log loss, BLEU-4 and sample predictions
-- [ ] 44. Do not clear the GPU cache after every batch
+- [x] 36. Learning rate warmup, then decay
+- [x] 37. Gradient clipping
+- [x] 38. Label smoothing and weight decay
+- [x] 39. Mixed precision
+- [x] 40. Fixed seed, settings saved for each run
+- [x] 41. Validate every epoch, with early stopping
+- [x] 42. Save `best.pt` and a fully resumable `last.pt`
+- [x] 43. Log loss, BLEU-4 and sample predictions
+- [x] 44. Do not clear the GPU cache after every batch
 
 ## G. Experiments, in order
 - [ ] 45. Memorize 100 clips
@@ -75,11 +75,11 @@ Values marked * are starting points to tune.
 - [ ] 53. Average the best checkpoints
 
 ## H. Evaluation
-- [ ] 54. Generate without showing the answer, stop at `<eos>`
-- [ ] 55. Compare greedy and beam search
-- [ ] 56. BLEU-1 to BLEU-4, ROUGE-L, WER
-- [ ] 57. Shuffled-pose test
-- [ ] 58. Score unseen sentences separately
+- [x] 54. Generate without showing the answer, stop at `<eos>`
+- [x] 55. Compare greedy and beam search
+- [x] 56. BLEU-1 to BLEU-4, ROUGE-L, WER
+- [x] 57. Shuffled-pose test
+- [x] 58. Score unseen sentences separately
 - [ ] 59. Read 50 random predictions by eye
 - [ ] 60. Use the test set once, at the end, and never in pretraining
 - [ ] 61. Compare with the paper (approximate: the splits may differ)

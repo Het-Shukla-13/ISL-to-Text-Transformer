@@ -22,6 +22,20 @@ class Config:
     use_velocity: bool = False          # add how far each point moved since the last frame
     use_part_embedding: bool = False    # separate small networks for body and each hand
     use_conv_downsample: bool = False   # make the sequence 4x shorter before the encoder
+    use_augmentation: bool = False      # slightly change speed, tilt, size and position
+
+    # Training
+    batch_size: int = 32
+    max_epochs: int = 100
+    learning_rate: float = 3e-4         # the highest value, reached after the warmup
+    warmup_steps: int = 1000
+    weight_decay: float = 0.01
+    label_smoothing: float = 0.1        # do not demand 100% certainty, against memorizing
+    grad_clip: float = 1.0
+    patience: int = 8                   # stop after this many epochs without improvement
+    bleu_clips: int = 500               # validation clips translated after each epoch
+    chunks_per_group: int = 8           # how many chunks are mixed together when shuffling
+    num_workers: int = 2
 
     # Reproducibility
     seed: int = 42

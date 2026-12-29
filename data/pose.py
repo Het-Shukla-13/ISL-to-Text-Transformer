@@ -61,16 +61,42 @@ def velocity(points, detected):
     return _zero_missing(moved, in_both)
 
 
-def build_features(points, detected, config):
+def change_timing(points, detected, rng):
+    """Augmentation: sign up to 25% faster or slower, and lose a few frames."""
+    frames = max(2, round(len(points) / rng.uniform(0.8, 1.25)))
+    keep = np.linspace(0, len(points) - 1, frames).round().astype(int)
+    kept = rng.random(frames) >= rng.uniform(0, 0.1)
+    if kept.sum() >= 2:
+        keep = keep[kept]
+    return points[keep], detected[keep]
+
+
+def change_shape(points, detected, rng):
+    """Augmentation: tilt, stretch and shift the signer slightly.
+
+    Must come after normalize, which would undo it.
+    """
+    angle = rng.normal(0, np.radians(5))
+    turn = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
+    points = points.copy()
+    points[..., :2] = points[..., :2] @ turn.T * rng.uniform(0.9, 1.1, 2) + rng.normal(0, 0.05, 2)
+    return _zero_missing(points.astype(np.float32), detected.astype(bool))
+
+
+def build_features(points, detected, config, rng=None):
     """Raw clip -> (frames, 75, channels).
 
     Channels are x, y, z, a "was this part detected" flag, and optionally the
-    movement in x, y, z.
+    movement in x, y, z. Passing a random generator turns on augmentation.
     """
     if points.shape[1:] != (NUM_POINTS, 3) or detected.shape != (len(points), len(PARTS)):
         raise ValueError(f"unexpected shapes {points.shape} and {detected.shape}")
+    if rng is not None:
+        points, detected = change_timing(points, detected, rng)
     points, detected = limit_frames(points, detected, config.max_frames)
     points = normalize(points, detected)
+    if rng is not None:
+        points = change_shape(points, detected, rng)
 
     flags = np.zeros((len(points), NUM_POINTS, 1), dtype=np.float32)
     for i, part in enumerate(PARTS.values()):
