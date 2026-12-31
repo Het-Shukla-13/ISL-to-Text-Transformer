@@ -23,6 +23,7 @@ class Config:
     use_part_embedding: bool = False    # separate small networks for body and each hand
     use_conv_downsample: bool = False   # make the sequence 4x shorter before the encoder
     use_augmentation: bool = False      # slightly change speed, tilt, size and position
+    use_face: bool = False              # add 46 face points (needs the face dataset attached)
 
     # Training
     batch_size: int = 32

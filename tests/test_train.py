@@ -175,6 +175,31 @@ def test_changed_settings_or_data_cannot_be_resumed(small_data, tmp_path):
         training.train(config, *args, limit_clips=20)
 
 
+def test_a_run_started_before_a_new_setting_existed_can_resume(small_data, tmp_path):
+    args = ([small_data["poses"]], small_data["meta"], tmp_path / "run")
+    training.train(tiny_config(max_epochs=1), *args)
+    saved = torch.load(tmp_path / "run/last.pt")
+    del saved["config"]["use_face"]
+    torch.save(saved, tmp_path / "run/last.pt")
+    assert training.train(tiny_config(max_epochs=2), *args) == "finished"
+
+
+def test_face_is_joined_to_its_clips_and_trains(small_data, small_face, tmp_path):
+    from evaluate import evaluate as score_run
+    data = ([small_data["poses"], small_face["folder"]], small_data["meta"])
+    clips, tokenizer = (list_clips(*data, "train"), Tokenizer.load(small_data["meta"] / "tokenizer.json"))
+    assert all(c.face for c in clips)
+    config = tiny_config(use_face=True, use_part_embedding=True, max_epochs=1)
+    features, _ = ClipDataset(clips, tokenizer, config)[0]
+    assert features.shape[1] == 121
+    without, _ = load(small_data)
+    with pytest.raises(ValueError, match="Attach the face dataset"):
+        ClipDataset(without, tokenizer, config)[0]
+    training.train(config, *data, tmp_path / "run")
+    report = score_run(tmp_path / "run", *data, tmp_path / "out", swap_poses="same_video")
+    assert set(report["all"]) == set(report["real_poses"])
+
+
 def test_stops_early_and_keeps_the_best(small_data, tmp_path, monkeypatch):
     losses = iter([5.0, 4.0, 4.5, 4.6, 1.0])
     monkeypatch.setattr(training, "validation_loss", lambda *a: next(losses))

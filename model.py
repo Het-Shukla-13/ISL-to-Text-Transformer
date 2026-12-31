@@ -10,7 +10,7 @@ import math
 import torch
 import torch.nn as nn
 
-from data.pose import NUM_POINTS, PARTS, num_channels
+from data.pose import num_channels, num_points, parts
 from data.tokenizer import PAD
 
 
@@ -112,31 +112,32 @@ class DecoderLayer(nn.Module):
 
 
 class PoseEmbedding(nn.Module):
-    """Baseline: one layer turns all 75 points of a frame into one vector."""
+    """Baseline: one layer turns all points of a frame (75, or 121 with the face) into one vector."""
 
     def __init__(self, c):
         super().__init__()
-        self.linear = nn.Linear(NUM_POINTS * num_channels(c), c.d_model)
+        self.linear = nn.Linear(num_points(c) * num_channels(c), c.d_model)
 
-    def forward(self, poses):                       # (B, T, 75, C) -> (B, T, D)
+    def forward(self, poses):                       # (B, T, points, C) -> (B, T, D)
         return self.linear(poses.flatten(2))
 
 
 class PartEmbedding(nn.Module):
-    """Improvement: body and hands get their own network, then are combined."""
+    """Improvement: body, each hand (and the face) get their own network, then are combined."""
 
     def __init__(self, c):
         super().__init__()
+        self.layout = parts(c)
         self.parts = nn.ModuleDict({
             name: nn.Sequential(
                 nn.Linear((part.stop - part.start) * num_channels(c), c.d_model),
                 nn.GELU(), nn.LayerNorm(c.d_model))
-            for name, part in PARTS.items()})
-        self.combine = nn.Linear(len(PARTS) * c.d_model, c.d_model)
+            for name, part in self.layout.items()})
+        self.combine = nn.Linear(len(self.layout) * c.d_model, c.d_model)
 
     def forward(self, poses):
         return self.combine(torch.cat(
-            [self.parts[name](poses[:, :, part].flatten(2)) for name, part in PARTS.items()],
+            [self.parts[name](poses[:, :, part].flatten(2)) for name, part in self.layout.items()],
             dim=-1))
 
 

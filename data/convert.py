@@ -16,7 +16,8 @@ from pathlib import Path
 import numpy as np
 import requests
 
-from data.pose import LEFT_SHOULDER, PARTS, RIGHT_SHOULDER
+from data.pose import (FACE, FACE_MESH_SIZE, FACE_POINTS, LEFT_SHOULDER, PARTS, RIGHT_SHOULDER,
+                       WITH_FACE, parts_of)
 
 REPO = "Exploration-Lab/iSign"
 POSE_FILES = [f"iSign-poses_v1.1_part_a{x}" for x in "abcd"]
@@ -24,6 +25,7 @@ CSV_FILE = "iSign_v1.1.csv"
 
 # Names inside the .pose files, in the order of data.pose.PARTS.
 COMPONENTS = ["POSE_LANDMARKS", "LEFT_HAND_LANDMARKS", "RIGHT_HAND_LANDMARKS"]
+FACE_COMPONENT = "FACE_LANDMARKS"
 
 
 class DownloadError(Exception):
@@ -141,12 +143,17 @@ def pose_members(archive):
     return {Path(e.filename).name.removesuffix(".pose"): e for e in entries}
 
 
-def read_pose(data):
-    """.pose file -> points (frames, 75, 3) in pixels, and detected (frames, 3)."""
+def read_pose(data, face=False):
+    """.pose file -> points (frames, 75, 3) in pixels, and detected (frames, 3).
+
+    face=True adds the 46 chosen face points after the others, (frames, 121, 3),
+    and a fourth "detected" column for the face.
+    """
     from pose_format import Pose
     pose = Pose.read(data)
     found = {c.name: c for c in pose.header.components}
-    missing = [name for name in COMPONENTS if name not in found]
+    wanted = COMPONENTS + ([FACE_COMPONENT] if face else [])
+    missing = [name for name in wanted if name not in found]
     if missing:
         raise ValueError(f"parts missing from the pose file: {missing}")
     body = found["POSE_LANDMARKS"].points
@@ -161,10 +168,15 @@ def read_pose(data):
     keep = np.concatenate([index[name] for name in COMPONENTS])
     if [len(index[name]) for name in COMPONENTS] != [p.stop - p.start for p in PARTS.values()]:
         raise ValueError("a part has an unexpected number of points")
+    if face:
+        if len(index[FACE_COMPONENT]) != FACE_MESH_SIZE:
+            raise ValueError(f"the face has {len(index[FACE_COMPONENT])} points, not {FACE_MESH_SIZE}")
+        keep = np.concatenate([keep, index[FACE_COMPONENT][FACE_POINTS]])
 
     points = np.ma.filled(pose.body.data, 0)[:, 0][:, keep, :3].astype(np.float32)
     confidence = np.ma.filled(pose.body.confidence, 0)[:, 0][:, keep]
-    detected = np.stack([(confidence[:, p] > 0).any(1) for p in PARTS.values()], axis=1)
+    layout = WITH_FACE if face else PARTS
+    detected = np.stack([(confidence[:, p] > 0).any(1) for p in layout.values()], axis=1)
     size = pose.header.dimensions
     return to_pixels(points, detected, size.width, size.height), detected
 
@@ -203,7 +215,7 @@ def shrink(points, detected):
     points = points.copy()
     points[..., :2] -= np.median((left + right) / 2, axis=0)
     points /= width
-    for i, part in enumerate(PARTS.values()):
+    for i, part in enumerate(parts_of(detected).values()):
         points[~detected[:, i], part] = 0
     return points.astype(np.float16)
 
@@ -312,6 +324,65 @@ def convert(archive, sentences, out_dir, previous_dirs=(), max_clips=None, max_h
     print(f"Saved {saved:,} clips. Skipped: {dict(reasons) or 'none'}. "
           + (f"Stopped at the {stopped}, run again to continue." if stopped else "All clips are done."))
     return {"saved": saved, "skipped": dict(reasons), "finished": stopped is None}
+
+
+def face_chunks_done(folders):
+    """Names of chunks whose face points are finished."""
+    return {p.name.removesuffix("_face_detected.npy")
+            for f in folders for p in Path(f).glob("chunk_*_face_detected.npy")}
+
+
+def extract_face(archive, chunk_dirs, out_dir, previous_dirs=(), max_hours=11, max_gb=18):
+    """Add the face to clips that were converted without it. Safe to run again.
+
+    For every chunk in chunk_dirs it writes chunk_XXXXX_face.npy (frames, 46, 3)
+    and chunk_XXXXX_face_detected.npy (frames,), frame for frame in the same order
+    as the chunk, so the two folders can be used together. The face is moved and
+    scaled exactly like the body was, so the two fit together.
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    chunks = [(path, info) for path, info in read_chunk_info(chunk_dirs) if info["uids"]]
+    if not chunks:
+        raise ValueError(f"no converted chunks in {[str(d) for d in chunk_dirs]}")
+    done = face_chunks_done([out_dir, *previous_dirs])
+    todo = [(path, info) for path, info in chunks if path.name not in done]
+    members = pose_members(archive)
+    absent = [uid for _, info in todo for uid in info["uids"] if uid not in members]
+    if absent:
+        raise ValueError(f"{len(absent)} converted clips are not in the pose files, e.g. {absent[:3]}")
+    print(f"{len(chunks)} chunks, {len(chunks) - len(todo)} already have a face, {len(todo)} to go", flush=True)
+
+    started, written, clips, finished, stopped = time.time(), 0, 0, 0, None
+    for path, info in todo:
+        if time.time() - started >= max_hours * 3600:
+            stopped = "time limit"
+        elif written > max_gb * 1e9:
+            stopped = "size limit"
+        if stopped:
+            break
+        faces, flags = [], []
+        for uid, frames in zip(info["uids"], info["frames"]):
+            points, detected = read_pose(archive.read(members[uid]), face=True)
+            if len(points) != frames:
+                raise ValueError(f"{uid} has {len(points)} frames, but {frames} were converted")
+            points = shrink(points, detected)
+            faces.append(points[:, FACE])
+            flags.append(detected[:, -1])
+        target = out_dir / path.name
+        np.save(f"{target}_face.npy", np.concatenate(faces))
+        # Written last, under another name first: a chunk without it is unfinished and gets redone.
+        np.save(f"{target}_face_detected.tmp.npy", np.concatenate(flags))
+        os.replace(f"{target}_face_detected.tmp.npy", f"{target}_face_detected.npy")
+        written += sum(os.path.getsize(f"{target}_{k}.npy") for k in ("face", "face_detected"))
+        clips += len(info["uids"])
+        finished += 1
+        minutes = (time.time() - started) / 60
+        print(f"{path.name}: {finished} of {len(todo)} chunks, {written / 1e9:.1f} GB, {minutes:.0f} min, "
+              f"{clips / max(minutes, 1e-9):.0f} clips/min", flush=True)
+    print(f"Added the face to {clips:,} clips. "
+          + (f"Stopped at the {stopped}, run again to continue." if stopped else "All chunks are done."))
+    return {"chunks": finished, "clips": clips, "finished": stopped is None}
 
 
 def inspect(archive, clips=20):

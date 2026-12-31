@@ -13,6 +13,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from config import Config
 from data.dataset import ClipDataset, list_clips, make_loader, ordered_batches, training_batches
 from data.tokenizer import PAD, Tokenizer
 from evaluate import pick_device, score, translate_clips
@@ -146,7 +147,9 @@ def train(config, data_dirs, meta_dir, run_dir, resume_from=None, max_hours=None
         saved = torch.load(run_dir / "last.pt", map_location=device)
         # These may change between sessions without changing what is learned.
         harmless = {"num_workers", "max_epochs", "patience"}
-        changed = {k for k, v in asdict(config).items() if saved["config"].get(k) != v} - harmless
+        # A setting added after the run started counts as its default value.
+        defaults = asdict(Config())
+        changed = {k for k, v in asdict(config).items() if saved["config"].get(k, defaults[k]) != v} - harmless
         if changed or saved["data_id"] != data_id:
             raise ValueError("cannot continue this run: "
                              + (f"settings changed: {sorted(changed)}" if changed else "the data changed")

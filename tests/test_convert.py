@@ -143,3 +143,53 @@ def test_a_video_is_never_in_two_splits(small_data):
     train = {r["text"] for r in load_split(small_data["meta"], "train").values()}
     for r in load_split(small_data["meta"], "test").values():
         assert r["seen"] == (r["text"] in train)
+
+
+def test_read_pose_with_face_keeps_the_chosen_mesh_points():
+    from data.pose import FACE, FACE_POINTS
+    points, detected = fake_clip(12)
+    points = points * 60 + np.array([300, 200, 0], dtype=np.float32)
+    rng = np.random.default_rng(3)
+    mesh = (rng.uniform(100, 500, size=(12, 468, 3))).astype(np.float32)
+    face_detected = np.ones(12, dtype=bool)
+    face_detected[2:4] = False
+    data = pose_file(points, detected, face=mesh, face_detected=face_detected)
+    read, found = read_pose(data, face=True)
+    assert read.shape == (12, 121, 3) and found.shape == (12, 4)
+    np.testing.assert_array_equal(found[:, 3], face_detected)
+    np.testing.assert_allclose(read[face_detected][:, FACE], mesh[face_detected][:, FACE_POINTS], rtol=1e-4)
+    body, body_found = read_pose(data)
+    np.testing.assert_array_equal(read[:, :75], body)
+    np.testing.assert_array_equal(found[:, :3], body_found)
+
+
+def test_shrinking_keeps_face_and_body_together():
+    points, detected = fake_clip(30, face=True)
+    points = points * 100 + np.array([900, 500, 0], dtype=np.float32)
+    detected[5:9, 3] = False
+    shrunk = shrink(points, detected)
+    assert (shrunk[5:9, 75:] == 0).all()
+    np.testing.assert_allclose(normalize(shrunk, detected), normalize(points, detected), atol=5e-3)
+
+
+def test_face_lines_up_with_every_converted_clip(small_data, small_face):
+    from data.convert import extract_face, shrink as shrink_clip
+    from data.pose import FACE
+    assert small_face["result"]["finished"] and small_face["result"]["clips"] == 120
+    chunks = read_chunk_info([small_data["poses"]])
+    for path, info in chunks:
+        face = np.load(small_face["folder"] / f"{path.name}_face.npy")
+        flags = np.load(small_face["folder"] / f"{path.name}_face_detected.npy")
+        assert face.shape == (sum(info["frames"]), 46, 3) and flags.shape == (sum(info["frames"]),)
+    # The first clip's face is exactly what reading it directly gives.
+    path, info = chunks[0]
+    with zipfile.ZipFile(small_data["zip"]) as z:
+        points, detected = read_pose(z.read(f"poses/{info['uids'][0]}.pose"), face=True)
+        face = np.load(small_face["folder"] / f"{path.name}_face.npy")[:info["frames"][0]]
+        np.testing.assert_array_equal(face, shrink_clip(points, detected)[:, FACE])
+        # Nothing is repeated, and the limits stop it cleanly.
+        assert extract_face(z, [small_data["poses"]], small_face["folder"])["chunks"] == 0
+        assert extract_face(z, [small_data["poses"]], tmp_dir := small_face["folder"].parent / "again",
+                            previous_dirs=[small_face["folder"]])["chunks"] == 0
+        stopped = extract_face(z, [small_data["poses"]], tmp_dir / "t", max_hours=0)
+    assert stopped == {"chunks": 0, "clips": 0, "finished": False}

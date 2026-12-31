@@ -29,3 +29,13 @@ def small_data(tmp_path_factory):
         result = convert(z, read_sentences(csv_path), folder / "poses", clips_per_chunk=16)
     return {"zip": archive, "csv": csv_path, "meta": folder / "meta", "poses": folder / "poses",
             "summary": summary, "result": result}
+
+
+@pytest.fixture(scope="session")
+def small_face(small_data, tmp_path_factory):
+    """The face points of the fake data, made once."""
+    from data.convert import extract_face
+    folder = tmp_path_factory.mktemp("face")
+    with zipfile.ZipFile(small_data["zip"]) as z:
+        result = extract_face(z, [small_data["poses"]], folder)
+    return {"folder": folder, "result": result}

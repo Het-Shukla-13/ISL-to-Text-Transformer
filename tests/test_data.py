@@ -78,3 +78,16 @@ def test_config_round_trip(tmp_path):
     config = Config(d_model=128, use_velocity=True)
     config.save(tmp_path / "config.json")
     assert Config.load(tmp_path / "config.json") == config
+
+
+def test_face_features_and_missing_face():
+    from data.pose import FACE
+    config = Config(max_frames=50, use_face=True)
+    points, detected = fake_clip(30, face=True)
+    detected[3:6, 3] = False
+    features = build_features(points, detected, config)
+    assert features.shape == (30, 121, num_channels(config))
+    assert (features[3:6, FACE] == 0).all()
+    assert (features[6, FACE, 3] == 1).all()
+    with pytest.raises(ValueError, match="face"):
+        build_features(*fake_clip(30), config)

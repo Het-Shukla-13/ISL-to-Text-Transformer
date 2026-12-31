@@ -22,6 +22,7 @@ class Clip:
     chunk: str      # path without the ending
     start: int      # first frame inside the chunk
     frames: int
+    face: str | None = None     # path of the matching face chunk without the ending, if attached
 
 
 def find_folders(root, pattern):
@@ -29,15 +30,32 @@ def find_folders(root, pattern):
     return sorted({p.parent for p in Path(root).rglob(pattern)})
 
 
+def face_chunks(folders):
+    """{chunk name: path without the ending} for every finished face chunk."""
+    found = {}
+    for folder in folders:
+        for p in Path(folder).glob("chunk_*_face_detected.npy"):
+            name = p.name.removesuffix("_face_detected.npy")
+            if name in found:
+                raise ValueError(f"two folders contain the face of {name}; attach each part only once")
+            found[name] = str(p.parent / name)
+    return found
+
+
 def list_clips(data_dirs, meta_dir, split):
-    """Every converted clip of a split, always in the same order."""
+    """Every converted clip of a split, always in the same order.
+
+    data_dirs may also contain face folders; each clip then knows where its face is.
+    """
     wanted = load_split(meta_dir, split)
+    faces = face_chunks(data_dirs)
     clips = []
     for path, info in read_chunk_info(data_dirs):
         start = 0
         for uid, frames in zip(info["uids"], info["frames"]):
             if uid in wanted:
-                clips.append(Clip(uid=uid, chunk=str(path), start=start, frames=frames, **wanted[uid]))
+                clips.append(Clip(uid=uid, chunk=str(path), start=start, frames=frames,
+                                  face=faces.get(path.name), **wanted[uid]))
             start += frames
     if len({c.uid for c in clips}) != len(clips):
         raise ValueError("some clips were converted twice")
@@ -67,9 +85,19 @@ class ClipDataset(Dataset):
         rng = None
         if self.epoch is not None and self.config.use_augmentation:
             rng = np.random.default_rng([self.config.seed, self.epoch, i])
-        features = build_features(np.array(_open(clip.chunk + "_points.npy")[where]),
-                                  np.array(_open(clip.chunk + "_detected.npy")[where]),
-                                  self.config, rng)
+        points = np.array(_open(clip.chunk + "_points.npy")[where])
+        detected = np.array(_open(clip.chunk + "_detected.npy")[where])
+        if self.config.use_face:
+            if clip.face is None:
+                raise ValueError(f"use_face is on, but there are no face points for {Path(clip.chunk).name}. "
+                                 "Attach the face dataset.")
+            face = np.array(_open(clip.face + "_face.npy")[where])
+            if len(face) != len(points):
+                raise ValueError(f"the face of {clip.uid} does not match its clip")
+            points = np.concatenate([points, face], axis=1)
+            detected = np.concatenate([detected, np.array(_open(clip.face + "_face_detected.npy")[where])[:, None]],
+                                      axis=1)
+        features = build_features(points, detected, self.config, rng)
         tokens = self.tokenizer.encode(self.clips[i].text, self.config.max_tokens)
         return torch.from_numpy(features), torch.tensor(tokens)
 
