@@ -6,7 +6,8 @@ from pathlib import Path
 import torch
 
 from config import Config
-from data.dataset import ClipDataset, list_clips, make_loader, ordered_batches, swapped_poses
+from data.dataset import (ClipDataset, list_clips, make_loader, ordered_batches, same_video_poses,
+                          swapped_poses)
 from data.tokenizer import BOS, EOS, PAD, Tokenizer
 from model import SignTranslator
 
@@ -109,10 +110,18 @@ def load_model(run_dir, device=None):
 
 def evaluate(run_dir, data_dirs, meta_dir, out_dir, split="val", beam_size=1,
              swap_poses=False, limit=None, repeat_test=False):
-    """Score a run and save every prediction as JSON."""
+    """Score a run and save every prediction as JSON.
+
+    swap_poses: False for the real poses; True for poses from another video;
+    "same_video" for poses from another clip of the same video. That one also scores
+    the real poses of exactly the same clips, as "real_poses", for a fair comparison.
+    """
+    if swap_poses not in (False, True, "same_video"):
+        raise ValueError(f"swap_poses must be False, True or 'same_video', not {swap_poses!r}")
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"{split}_beam{beam_size}{'_swapped' if swap_poses else ''}.json"
+    ending = {False: "", True: "_swapped", "same_video": "_samevideo"}[swap_poses]
+    path = out_dir / f"{split}_beam{beam_size}{ending}.json"
     if split == "test" and path.exists() and not repeat_test:
         raise RuntimeError(f"{path.name} already exists. The test set is for one final check; "
                            "make decisions on 'val'. Pass repeat_test=True if you are sure.")
@@ -121,17 +130,33 @@ def evaluate(run_dir, data_dirs, meta_dir, out_dir, split="val", beam_size=1,
     clips = list_clips(data_dirs, meta_dir, split)
     if limit is not None and limit < len(clips):
         clips = random.Random(config.seed).sample(clips, limit)
-    pose_from = swapped_poses(clips) if swap_poses else None
+    real = None
+    if swap_poses == "same_video":
+        partners = same_video_poses(clips)
+        keep = [i for i, p in enumerate(partners) if p is not None]
+        if not keep:
+            raise ValueError("no video has two clips with different sentences")
+        number = {old: new for new, old in enumerate(keep)}   # partners are always kept too
+        pose_from = [number[partners[i]] for i in keep]
+        clips = [clips[i] for i in keep]
+        real = translate_clips(model, clips, tokenizer, config, device, beam_size)
+    else:
+        pose_from = swapped_poses(clips) if swap_poses else None
     predictions = translate_clips(model, clips, tokenizer, config, device, beam_size, pose_from)
 
     references = [c.text for c in clips]
     report = {"split": split, "beam_size": beam_size, "swapped_poses": swap_poses,
               "clips": len(clips), "all": score(predictions, references)}
+    if real is not None:
+        report["real_poses"] = score(real, references)
     new = [i for i, c in enumerate(clips) if not c.seen]
     report["clips_with_new_sentences"] = len(new)
     if new:
         report["new_sentences"] = score([predictions[i] for i in new], [references[i] for i in new])
     details = [{"uid": c.uid, "correct": c.text, "model": p} for c, p in zip(clips, predictions)]
+    if real is not None:
+        for row, sentence in zip(details, real):
+            row["model_with_real_poses"] = sentence
     path.write_text(json.dumps({**report, "predictions": details}, indent=1, ensure_ascii=False))
     return report
 

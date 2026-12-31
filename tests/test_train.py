@@ -7,8 +7,8 @@ import torch
 
 import train as training
 from conftest import tiny_config
-from data.dataset import (ClipDataset, collate, list_clips, make_loader, ordered_batches,
-                          swapped_poses, training_batches)
+from data.dataset import (Clip, ClipDataset, collate, list_clips, make_loader, ordered_batches,
+                          same_video_poses, swapped_poses, training_batches)
 from data.pose import PARTS, build_features
 from data.tokenizer import BOS, EOS, PAD, Tokenizer
 from evaluate import beam_search, evaluate, greedy_search, score
@@ -65,6 +65,25 @@ def test_swapped_poses_come_from_another_video(small_data):
     clips, _ = load(small_data)
     for i, other in enumerate(swapped_poses(clips)):
         assert clips[i].video != clips[other].video
+
+
+def test_same_video_poses_come_from_another_sentence_of_that_video(small_data):
+    clips, _ = load(small_data)
+    partners = same_video_poses(clips)
+    assert all(p is not None for p in partners)
+    for i, other in enumerate(partners):
+        assert other != i
+        assert clips[i].video == clips[other].video and clips[i].text != clips[other].text
+
+
+def test_same_video_poses_pick_the_closest_length_and_skip_lonely_clips():
+    def clip(uid, video, text, frames):
+        return Clip(uid=uid, video=video, text=text, seen=False, chunk="c", start=0, frames=frames)
+    clips = [clip("a-1", "a", "one", 10), clip("a-2", "a", "two", 30), clip("a-3", "a", "three", 12),
+             clip("a-4", "a", "one", 11), clip("b-1", "b", "alone", 10),
+             clip("c-1", "c", "same", 5), clip("c-2", "c", "same", 6)]
+    # a-4 has the same sentence as a-1, so a-1 must not get its poses.
+    assert same_video_poses(clips) == [2, 2, 3, 2, None, None, None]
 
 
 def test_loading_with_workers_gives_the_same_batches(small_data):
@@ -172,6 +191,13 @@ def test_evaluate_and_test_set_guard(small_data, tmp_path):
     for swap in (False, True):
         report = evaluate(tmp_path / "run", *data, tmp_path / "out", beam_size=2, swap_poses=swap)
         assert set(report["all"]) == {"bleu1", "bleu2", "bleu3", "bleu4", "rougeL", "wer"}
+    strict = evaluate(tmp_path / "run", *data, tmp_path / "out", swap_poses="same_video")
+    assert set(strict["real_poses"]) == set(strict["all"])
+    assert strict["clips"] == len(list_clips(*data, "val"))     # every fake video has 3 sentences
+    saved = json.loads((tmp_path / "out/val_beam1_samevideo.json").read_text())
+    assert all("model_with_real_poses" in row for row in saved["predictions"])
+    with pytest.raises(ValueError, match="swap_poses"):
+        evaluate(tmp_path / "run", *data, tmp_path / "out", swap_poses="other")
     evaluate(tmp_path / "run", *data, tmp_path / "out", split="test")
     with pytest.raises(RuntimeError, match="already exists"):
         evaluate(tmp_path / "run", *data, tmp_path / "out", split="test")

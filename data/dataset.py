@@ -131,6 +131,23 @@ def swapped_poses(clips):
     return result
 
 
+def same_video_poses(clips):
+    """Give every clip the poses of another clip from the same video, with a similar length.
+
+    The stricter test: same signer, place and topic, only the signing differs. If the
+    scores stay the same, the model only recognises the kind of video, not the signs.
+    A clip whose video has no other clip with a different sentence gets None.
+    """
+    by_video = {}
+    for i, clip in enumerate(clips):
+        by_video.setdefault(clip.video, []).append(i)
+    result = []
+    for clip in clips:
+        others = [j for j in by_video[clip.video] if clips[j].text != clip.text]
+        result.append(min(others, key=lambda j: (abs(clips[j].frames - clip.frames), j)) if others else None)
+    return result
+
+
 def make_loader(dataset, batches, config):
     return DataLoader(dataset, batch_sampler=batches, collate_fn=collate,
                       num_workers=config.num_workers, pin_memory=torch.cuda.is_available(),
