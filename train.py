@@ -235,8 +235,11 @@ def memorize(config, data_dirs, meta_dir, clips=100, steps=2000):
     while learner.step < steps:
         model.train()
         batches = training_batches(chosen, config, epoch)
+        total, count = 0.0, 0
         for batch in make_loader(ClipDataset(chosen, tokenizer, config), batches, config):
-            loss, _ = learner.learn(batch)
+            value, pieces = learner.learn(batch)
+            total, count = total + value * pieces, count + pieces
+        loss = total / count  # over all clips, so one easy batch cannot end it early
         epoch += 1
         if epoch % 50 == 0:
             print(f"step {learner.step}: loss {loss:.4f}", flush=True)
